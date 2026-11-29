@@ -1,4 +1,3 @@
-
 name: CI and Release
 
 on:
@@ -11,6 +10,7 @@ on:
       - "lab1-v*"
       - "lab2-v*"
       - "lab3-v*"
+      - "lab4-v*"
 
 permissions:
   contents: read
@@ -80,7 +80,7 @@ jobs:
 
   # Лабораторная работа №2
   lab2-checks:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/lab2-v')
     runs-on: ubuntu-latest
 
     steps:
@@ -191,6 +191,69 @@ jobs:
           path: lab3/build/coverage-summary.txt
           if-no-files-found: ignore
 
+  # Лабораторная работа №4
+  lab4-checks:
+    if: github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/lab4-v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake \
+            clang \
+            python3
+
+      - name: Clean CMake build directory
+        run: rm -rf lab4/build lab4/build-coverage
+
+      - name: Configure CMake
+        run: |
+          cmake -S lab4 -B lab4/build-coverage \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DENABLE_COVERAGE=ON \
+            -DCMAKE_CXX_FLAGS=-Werror
+
+      - name: Build application and tests
+        run: cmake --build lab4/build-coverage --parallel 2
+
+      - name: Run unit tests
+        run: ctest --test-dir lab4/build-coverage --output-on-failure -E '^cli_smoke$'
+
+      - name: Check coverage threshold (strictly greater than 90%)
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 lab4/scripts/coverage.py \
+            --build lab4/build-coverage \
+            --min 90 \
+            --show-missing | tee lab4/build-coverage/coverage-summary.txt
+
+      - name: Run CLI smoke test
+        run: ctest --test-dir lab4/build-coverage --output-on-failure -R '^cli_smoke$'
+
+      - name: Static analysis
+        run: |
+          for file in lab4/src/models/Student.cpp lab4/src/Menu.cpp lab4/cli/main.cpp lab4/tests/test_*.cpp; do
+            clang++ --analyze -Xanalyzer -analyzer-werror -std=c++17 \
+              -I lab4/include -I lab4/tests \
+              -o /tmp/lab4-analysis.plist "$file"
+          done
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab4-coverage-report
+          path: lab4/build-coverage/coverage-summary.txt
+          if-no-files-found: ignore
+
   # Релиз лабораторной работы №1
   release:
     if: startsWith(github.ref, 'refs/tags/lab1-v')
@@ -218,6 +281,7 @@ jobs:
   release-lab2:
     name: Release Lab2
     if: startsWith(github.ref, 'refs/tags/lab2-v')
+    needs: lab2-checks
     runs-on: ubuntu-latest
 
     permissions:
@@ -257,13 +321,13 @@ jobs:
           cp lab2/build/dekanat_app dist/package/ppoiss-lab2
           chmod +x dist/package/ppoiss-lab2
 
-          cat > dist/package/README.txt << 'EOF'
+          cat > dist/package/README.txt << 'EOF_README'
           PPOIS Laboratory 2 — Dekanat
           Target platform: Linux x86_64
 
           Run:
             ./ppoiss-lab2
-          EOF
+          EOF_README
 
           tar -czf "dist/PPOIS-lab2-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" \
             -C dist/package .
@@ -329,13 +393,13 @@ jobs:
           cp lab3/build/warehouse_app dist/package/ppoiss-lab3
           chmod +x dist/package/ppoiss-lab3
 
-          cat > dist/package/README.txt << 'EOF'
+          cat > dist/package/README.txt << 'EOF_README'
           PPOIS Laboratory 3 — Warehouse Management
           Target platform: Linux x86_64
 
           Run:
             ./ppoiss-lab3
-          EOF
+          EOF_README
 
           tar -czf "dist/PPOIS-lab3-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" \
             -C dist/package .
@@ -352,7 +416,87 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          name: "Лаборатория 3 — ${{ github.ref_name }}"
+          name: "Лабораторная 3 — ${{ github.ref_name }}"
           generate_release_notes: true
+          files: dist/*.tar.gz
+
+  # Релиз лабораторной работы №4
+  release-lab4:
+    name: Release Lab4
+    if: startsWith(github.ref, 'refs/tags/lab4-v')
+    needs: lab4-checks
+    runs-on: ubuntu-22.04
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            cmake
+
+      - name: Clean CMake build directory
+        run: rm -rf lab4/build lab4/build-release
+
+      - name: Configure CMake
+        run: |
+          cmake -S lab4 -B lab4/build-release \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS='-static-libstdc++ -static-libgcc'
+
+      - name: Build application and tests
+        run: cmake --build lab4/build-release --parallel 2
+
+      - name: Run tests
+        run: ctest --test-dir lab4/build-release --output-on-failure
+
+      - name: Prepare release package
+        run: |
+          mkdir -p dist/package
+          cp lab4/build-release/lab4_app dist/package/ppoiss-lab4
+          chmod +x dist/package/ppoiss-lab4
+          cp lab4/README.md dist/package/
+
+          cat > dist/package/README.txt << 'EOF_README'
+          PPOIS Laboratory 4 — Selection Sort, Bucket Sort, Undirected Graph
+          Target platform: Linux x86_64
+
+          Run:
+            ./ppoiss-lab4
+          EOF_README
+
+          tar -czf "dist/PPOIS-lab4-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" \
+            -C dist/package .
+
+      - name: Verify extracted release package
+        run: |
+          mkdir -p dist/verify
+          tar -xzf "dist/PPOIS-lab4-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" -C dist/verify
+          output=$(cd dist/verify && printf 'sort selection asc 3 1 2\nexit\n' | timeout 10 ./ppoiss-lab4)
+          printf '%s\n' "$output"
+          grep -Fq 'Commands:' <<< "$output"
+          test "$(printf '%s\n' "$output" | tail -n 3)" = $'1\n2\n3'
+
+      - name: Prepare source archive
+        run: |
+          tar \
+            --exclude='lab4/build' \
+            --exclude='lab4/build-*' \
+            --exclude='lab4/coverage*' \
+            -czf "dist/PPOIS-lab4-${GITHUB_REF_NAME}-source.tar.gz" \
+            lab4
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          name: "Лабораторная 4 — ${{ github.ref_name }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
           files: dist/*.tar.gz
 

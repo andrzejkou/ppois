@@ -1,0 +1,10 @@
+/build*/
+/cmake-build*/
+/.idea/
+/.vscode/
+*.gcda
+*.gcno
+*.gcov
+*.gcov.json.gz
+*.plist
+__pycache__/

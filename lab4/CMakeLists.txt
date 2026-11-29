@@ -1,0 +1,41 @@
+cmake_minimum_required(VERSION 3.16)
+project(lab4_generic_programming LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+option(ENABLE_COVERAGE "Collect GNU gcov line coverage" OFF)
+option(ENABLE_SANITIZERS "Enable address and undefined behavior sanitizers" OFF)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-Wall -Wextra -Wpedantic)
+endif()
+if(ENABLE_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        message(FATAL_ERROR "Coverage requires GCC/gcov")
+    endif()
+    add_compile_options(--coverage -O0 -g)
+    add_link_options(--coverage)
+endif()
+if(ENABLE_SANITIZERS AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -g)
+    add_link_options(-fsanitize=address,undefined)
+endif()
+
+add_library(models_lib src/models/Student.cpp)
+target_include_directories(models_lib PUBLIC include)
+add_library(menu_lib src/Menu.cpp)
+target_link_libraries(menu_lib PUBLIC models_lib)
+add_executable(lab4_app cli/main.cpp)
+target_link_libraries(lab4_app PRIVATE menu_lib)
+
+enable_testing()
+foreach(test_name IN ITEMS sorts graph menu)
+    add_executable(${test_name}_tests tests/test_${test_name}.cpp)
+    target_link_libraries(${test_name}_tests PRIVATE menu_lib)
+    add_test(NAME ${test_name}_tests COMMAND ${test_name}_tests)
+endforeach()
+# The executable must start and exit without an IDE.
+add_test(NAME cli_smoke COMMAND ${CMAKE_COMMAND}
+    -DAPP=$<TARGET_FILE:lab4_app> -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_input.txt
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_smoke.cmake)
